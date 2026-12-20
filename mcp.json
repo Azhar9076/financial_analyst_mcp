@@ -1,0 +1,10 @@
+{
+    "mcpServers": {
+      "financial-analyst": {
+        "command": "E:\\mcp_course\\financial-analyst-mcp\\.venv\\Scripts\\python.exe",
+        "args": [
+          "E:\\mcp_course\\financial-analyst-mcp\\server.py"
+        ]
+      }
+    }
+  }
