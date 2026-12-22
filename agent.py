@@ -11,6 +11,7 @@ from mcp import ClientSession
 from mcp.client.stdio import stdio_client, StdioServerParameters
 
 from prompts import FINANCIAL_ANALYST_PROMPT
+from report import generate_pdf_report
 
 
 # Load environment variables
@@ -22,6 +23,7 @@ if not api_key:
     raise ValueError("GROQ_API_KEY not found. Check your .env file.")
 
 groq_client = Groq(api_key=api_key)
+
 
 # Groq model configuration
 MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
@@ -56,20 +58,25 @@ def convert_mcp_tools(mcp_tools):
 def extract_tool_result(result):
     """Convert MCP results into text for Groq."""
 
-    # Check whether MCP tool execution failed
     if result.is_error:
+        error_messages = []
+
+        for item in result.content:
+            if hasattr(item, "text"):
+                error_messages.append(item.text)
+
         return json.dumps({
-            "error": "MCP tool execution failed"
+            "error": True,
+            "message": "\n".join(error_messages)
+            or "MCP tool execution failed."
         })
 
-    # Use structured result if available
     if result.structured_content is not None:
         return json.dumps(
             result.structured_content,
             default=str
         )
 
-    # Otherwise extract text content
     content = []
 
     for item in result.content:
@@ -77,6 +84,87 @@ def extract_tool_result(result):
             content.append(item.text)
 
     return "\n".join(content)
+
+
+def get_tool_value(result):
+    """Extract structured data or text from an MCP tool result."""
+
+    if result.is_error:
+        return None
+
+    data = result.structured_content
+
+    if isinstance(data, dict):
+        # Some MCP results wrap the returned value in "result".
+        if "result" in data and len(data) == 1:
+            return data["result"]
+
+        return data
+
+    if data is not None:
+        return data
+
+    content = []
+
+    for item in result.content:
+        if hasattr(item, "text"):
+            content.append(item.text)
+
+    text_result = "\n".join(content)
+
+    try:
+        return json.loads(text_result)
+    except (json.JSONDecodeError, TypeError):
+        return text_result or None
+
+
+async def generate_stock_report(session, metrics):
+    """Generate a PDF report using actual MCP analysis results."""
+
+    ticker = metrics.get("ticker")
+    period = metrics.get("period", "1y")
+
+    if not ticker:
+        print("\nCannot generate report: ticker missing.")
+        return
+
+    try:
+        print("\nGenerating stock chart...")
+
+        chart_result = await session.call_tool(
+            "generate_chart",
+            arguments={
+                "ticker": ticker,
+                "period": period
+            }
+        )
+
+        if chart_result.is_error:
+            print("Chart generation failed. PDF not generated.")
+            return
+
+        chart_path = get_tool_value(chart_result)
+
+        if isinstance(chart_path, dict):
+            chart_path = chart_path.get("result")
+
+        if not isinstance(chart_path, str):
+            print("Invalid chart path. PDF not generated.")
+            return
+
+        print("Generating PDF report...")
+
+        pdf_path = generate_pdf_report(
+            ticker=ticker,
+            period=period,
+            metrics=metrics,
+            chart_path=chart_path
+        )
+
+        print(f"\nPDF report generated successfully: {pdf_path}")
+
+    except Exception as error:
+        print(f"\nReport generation failed: {error}")
 
 
 async def ask_analyst(question: str):
@@ -141,6 +229,23 @@ async def ask_analyst(question: str):
 
                     tool_output = extract_tool_result(result)
 
+                    # Generate PDF after successful stock analysis
+                    if tool_name == "analyze_stock" and not result.is_error:
+
+                        metrics = get_tool_value(result)
+
+                        if isinstance(metrics, dict):
+                            await generate_stock_report(
+                                session,
+                                metrics
+                            )
+                        else:
+                            print(
+                                "\nCould not extract stock metrics. "
+                                "PDF not generated."
+                            )
+
+                    # Send tool result back to Groq
                     messages.append({
                         "role": "tool",
                         "tool_call_id": tool_call.id,
