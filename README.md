@@ -1,35 +1,58 @@
 # Financial Analyst MCP
 
-An AI-powered MCP server that fetches stock data, computes financial metrics, generates charts,
-and answers natural-language questions about stocks.
+An educational, AI-powered stock analysis project combining historical market data, Python financial calculations, a local Model Context Protocol (MCP) server, an `AsyncGroq` agent, Matplotlib charts, and ReportLab PDF reports.
 
-## Structure
+## Architecture
+
+```text
+User → Groq LLM Agent (AsyncGroq) → MCP Client → MCP Server (STDIO) → Financial Tools → yfinance
+```
+
+Python performs all financial calculations. The LLM interprets and explains tool outputs rather than inventing prices or metrics.
+
+## Project Structure
 
 | File | Role |
-|------|------|
-| `server.py` | MCP server (FastMCP, stdio) exposing the tools |
-| `stock_data.py` | yfinance data fetching + CSV caching in `data/` |
-| `analyzer.py` | Returns, SMA/EMA, RSI, MACD, Bollinger, Sharpe, drawdown, trend |
-| `visualization.py` | Matplotlib charts saved to `reports/` |
-| `agent.py` | Natural-language agent (Claude tool-use, or rule-based fallback) |
+|---|---|
+| `server.py` | MCP server (STDIO, `MCPServer`) exposing financial tools |
+| `stock_data.py` | `yfinance` data retrieval, validation, and 6-hour CSV caching in `data/` |
+| `analyzer.py` | Pure Pandas/NumPy metrics: returns, SMA/EMA, RSI, MACD, Bollinger, Sharpe, drawdown, trend, comparison, correlation |
+| `agent.py` | Interactive `AsyncGroq` agent connecting to `server.py` over STDIO and generating PDF reports |
+| `prompts.py` | System prompt (`FINANCIAL_ANALYST_PROMPT`) enforcing grounding, clarity, and financial safety |
+| `visualization.py` | Matplotlib PNG charts (price/indicators, relative comparison, return histogram) saved to `reports/` |
+| `report.py` | ReportLab PDF generators for single-stock and multi-stock comparison reports saved to `reports/` |
+| `data/` | Cached historical OHLCV CSV files |
+| `reports/` | Generated PNG charts and PDF reports |
 
 ## Setup
 
+1. Create and activate a virtual environment (Python 3.13+ recommended):
+
 ```bash
-pip install -r requirements.txt
-cp .env .env.local   # optional; add ANTHROPIC_API_KEY in .env for LLM mode
+python -m venv venv
+# Windows (PowerShell):
+.\venv\Scripts\Activate.ps1
+# macOS/Linux:
+source venv/bin/activate
 ```
 
-## Run
+2. Install dependencies:
 
 ```bash
-python server.py                                   # start MCP server (stdio)
-python agent.py "Compare AAPL and MSFT over 2 years"   # try the agent directly
+pip install -r requirements.txt
+```
+
+3. Configure environment variables:
+
+```bash
+# Copy .env.example to .env and add your real Groq API key
+cp .env.example .env
 ```
 
 Indian stocks use Yahoo suffixes: `RELIANCE.NS`, `TCS.NS`, `INFY.NS`.
 
-## MCP tools
+- `GROQ_API_KEY` (required): Groq API key used by `AsyncGroq`
+- `GROQ_MODEL` (optional): overrides the default model (`openai/gpt-oss-120b`)
 
 - `get_stock_history(ticker, period, last_n)`
 - `analyze_stock(ticker, period, risk_free_rate)`
@@ -38,19 +61,12 @@ Indian stocks use Yahoo suffixes: `RELIANCE.NS`, `TCS.NS`, `INFY.NS`.
 - `company_info(ticker)`
 - `ask_analyst(question)`
 
-## Connect to Claude Desktop
+## Usage
 
-Add to `claude_desktop_config.json`:
+Run the interactive Financial Analyst agent:
 
-```json
-{
-  "mcpServers": {
-    "financial-analyst": {
-      "command": "python",
-      "args": ["/absolute/path/to/financial-analyst-mcp/server.py"]
-    }
-  }
-}
+```bash
+python agent.py
 ```
 
 

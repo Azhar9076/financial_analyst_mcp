@@ -8,6 +8,21 @@ wheels/
 
 # Virtual environments
 .venv
+venv/
 
+# Environment variables 
 .env
+.env.*
+!.env.example
 
+# Generated reports and charts
+reports/
+*.pdf
+*.png
+
+# Cache files
+*.csv
+
+# IDE files
+.vscode/
+.idea/

@@ -1,3 +1,4 @@
+
 """Financial metric calculations. Pure functions on pandas objects (no network)."""
 from __future__ import annotations
 
@@ -23,8 +24,15 @@ def rsi(close: pd.Series, window: int = 14) -> pd.Series:
     delta = close.diff()
     gain = delta.clip(lower=0).ewm(alpha=1 / window, adjust=False).mean()
     loss = (-delta.clip(upper=0)).ewm(alpha=1 / window, adjust=False).mean()
+
     rs = gain / loss.replace(0, np.nan)
-    return 100 - 100 / (1 + rs)
+    result = 100 - 100 / (1 + rs)
+
+    result = result.mask((loss == 0) & (gain > 0), 100)
+    result = result.mask((gain == 0) & (loss > 0), 0)
+    result = result.mask((gain == 0) & (loss == 0), 50)
+
+    return result
 
 
 def macd(close: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9) -> pd.DataFrame:
@@ -45,34 +53,57 @@ def max_drawdown(close: pd.Series) -> float:
 
 
 def sharpe_ratio(returns: pd.Series, risk_free_rate: float = 0.0) -> float:
-    excess = returns - risk_free_rate / TRADING_DAYS
+    excess = returns.dropna() - risk_free_rate / TRADING_DAYS
+
+    if len(excess) < 2:
+        return float("nan")
+
     sd = excess.std()
-    return float(excess.mean() / sd * np.sqrt(TRADING_DAYS)) if sd else float("nan")
+
+    if not np.isfinite(sd) or sd <= 0:
+        return float("nan")
+
+    return float(excess.mean() / sd * np.sqrt(TRADING_DAYS))
 
 
 def trend_label(close: pd.Series) -> str:
     """Simple trend read: price vs SMA50/SMA200."""
+    if close.empty:
+        return "Not enough data for trend"
+
     last = close.iloc[-1]
     s50 = sma(close, 50).iloc[-1] if len(close) >= 50 else np.nan
     s200 = sma(close, 200).iloc[-1] if len(close) >= 200 else np.nan
+
     if not np.isnan(s50) and not np.isnan(s200):
         if last > s50 > s200:
             return "Uptrend (price > SMA50 > SMA200)"
         if last < s50 < s200:
             return "Downtrend (price < SMA50 < SMA200)"
         return "Mixed / sideways"
+
     if not np.isnan(s50):
         return "Above SMA50 (bullish)" if last > s50 else "Below SMA50 (bearish)"
+
     return "Not enough data for trend"
 
 
 def summarize(df: pd.DataFrame, risk_free_rate: float = 0.0) -> dict:
     """Compute a headline metrics dict from an OHLCV DataFrame."""
-    close = df["Close"]
+    if df.empty or "Close" not in df.columns:
+        raise ValueError("Stock data is empty or missing the Close column.")
+
+    close = df["Close"].dropna()
+
+    if len(close) < 2 or (close <= 0).any():
+        raise ValueError("At least two valid positive closing prices are required.")
+
     rets = daily_returns(close)
     total_return = close.iloc[-1] / close.iloc[0] - 1
-    years = max(len(close) / TRADING_DAYS, 1e-9)
+
+    years = max((len(close) - 1) / TRADING_DAYS, 1e-9)
     rsi_last = rsi(close).iloc[-1]
+
     return {
         "start_date": str(close.index[0].date()),
         "end_date": str(close.index[-1].date()),
